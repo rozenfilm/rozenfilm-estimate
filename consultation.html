@@ -23,7 +23,7 @@
 
   body { background: var(--bg); color: var(--text); min-height: 100vh; }
 
-  .wrap { max-width: 560px; margin: 0 auto; padding: 20px; padding-bottom: 100px; }
+  .wrap { max-width: 800px; margin: 0 auto; padding: 20px; padding-bottom: 100px; }
 
   .header { text-align: center; padding: 20px 0 24px; }
   .header .logo { font-size: 20px; font-weight: 800; color: var(--brand); }
@@ -215,6 +215,40 @@
 
   .status-msg { font-size: 12px; text-align: center; margin-top: 10px; color: var(--accent); font-weight: 600; }
 </style>
+<style>.rf-in-frame body { min-height: 0 !important; }</style>
+<script>
+// 아임웹 등 다른 페이지에 iframe으로 넣었을 때: 높이 자동 맞춤 + 스크롤 처리
+(function () {
+  if (window.self === window.top) return;
+  document.documentElement.classList.add('rf-in-frame');
+  function post(m) { try { parent.postMessage(m, '*'); } catch (e) {} }
+  window.scrollTo = function () { post({ type: 'rf-estimate-scrolltop' }); };
+  function height() {
+    var b = document.body; if (!b) return 0; var m = 0;
+    for (var i = 0; i < b.children.length; i++) {
+      var e = b.children[i];
+      if (e.tagName === 'SCRIPT' || e.tagName === 'STYLE') continue;
+      var cs = getComputedStyle(e);
+      if (cs.position === 'fixed' || cs.display === 'none') continue;
+      var r = e.getBoundingClientRect();
+      m = Math.max(m, r.bottom + window.pageYOffset + (parseFloat(cs.marginBottom) || 0));
+    }
+    return Math.ceil(m);
+  }
+  var last = 0;
+  function send() { var h = height(); if (h && Math.abs(h - last) > 1) { last = h; post({ type: 'rf-estimate-height', height: h }); } }
+  document.addEventListener('DOMContentLoaded', function () {
+    send();
+    if (window.ResizeObserver) new ResizeObserver(send).observe(document.body);
+    var mo = document.getElementById('reportModalOverlay');
+    if (mo && window.MutationObserver) new MutationObserver(function () {
+      if (!mo.classList.contains('hidden')) post({ type: 'rf-estimate-modal' });
+    }).observe(mo, { attributes: true, attributeFilter: ['class', 'style'] });
+  });
+  window.addEventListener('load', send);
+  setInterval(send, 1000);
+})();
+</script>
 </head>
 <body>
 
