@@ -1225,10 +1225,22 @@ function submitRequest() {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+function isValidPhone(v) { return (String(v || '').replace(/\D/g, '')).length >= 9; }
+function isValidEmail(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim()); }
+// 전화번호 또는 이메일 중 하나라도 올바르게 입력되어야 접수 가능
+function hasContact() { return isValidPhone(contactPhone) || isValidEmail(contactEmail); }
+function updateFinishBtn() {
+  const btn = document.getElementById('finishBtn');
+  if (btn) btn.disabled = !hasContact();
+  const hint = document.getElementById('finishHint');
+  if (hint) hint.classList.toggle('hidden', hasContact());
+}
+
 function contactPhoneNext() {
   onContactPhoneInput();
-  if (!contactPhone.trim()) {
-    if (!confirm('전화번호를 남기지 않으시면 저희가 먼저 연락드릴 방법이 없을 수 있어요.\n그래도 다음으로 넘어갈까요?')) return;
+  if (contactPhone.trim() && !isValidPhone(contactPhone)) {
+    alert('전화번호를 올바르게 입력해주세요. (예: 010-1234-5678)');
+    return;
   }
   contactStage = 'email';
   render();
@@ -1243,6 +1255,14 @@ function contactBack(to) {
 
 function finishSubmission() {
   onContactEmailInput();
+  if (!hasContact()) {
+    alert('전화번호 또는 이메일 중 하나는 꼭 입력해주세요.');
+    return;
+  }
+  if (contactEmail.trim() && !isValidEmail(contactEmail)) {
+    alert('이메일 주소를 올바르게 입력해주세요.');
+    return;
+  }
   const payload = buildHandoffPayload();
   if (contactPhone.trim()) payload.contactPhone = contactPhone.trim();
   if (contactEmail.trim()) payload.contactEmail = contactEmail.trim();
@@ -1315,7 +1335,7 @@ function renderStepContactPhone() {
       <div class="step-label">접수 전 마지막 단계 · 1/2</div>
       <div style="font-size:44px;margin:10px 0">📞</div>
       <div class="step-question">연락 받으실 전화번호를 남겨주세요</div>
-      <div class="step-hint" style="margin-bottom:18px">담당자가 견적 확인 후 연락드립니다.<br>전화번호가 없으면 견적 안내가 늦어질 수 있어요.</div>
+      <div class="step-hint" style="margin-bottom:18px">담당자가 견적 확인 후 연락드립니다.<br>전화번호 또는 이메일 중 하나는 꼭 필요해요. (이메일만 남기실 분은 비워두고 다음으로)</div>
       <input type="tel" id="contactPhoneInput" class="text-input" placeholder="예: 010-1234-5678" value="${contactPhone}" oninput="onContactPhoneInput()" style="margin-bottom:12px">
       <button class="nav-btn primary" style="width:100%" onclick="contactPhoneNext()">다음</button>
       <div class="nav-row" style="margin-top:12px">
@@ -1331,9 +1351,10 @@ function renderStepContactEmail() {
       <div class="step-label">접수 전 마지막 단계 · 2/2</div>
       <div style="font-size:44px;margin:10px 0">✉️</div>
       <div class="step-question">견적서를 받으실 이메일을 남겨주세요</div>
-      <div class="step-hint" style="margin-bottom:18px">이메일은 선택 사항이에요. 남기지 않으셔도 접수할 수 있습니다.</div>
-      <input type="email" id="contactEmailInput" class="text-input" placeholder="예: example@gmail.com" value="${contactEmail}" oninput="onContactEmailInput()" style="margin-bottom:12px">
-      <button class="nav-btn primary" style="width:100%" onclick="finishSubmission()">✅ 접수 완료하기</button>
+      <div class="step-hint" style="margin-bottom:18px">전화번호를 남기셨다면 이메일은 선택 사항이에요.<br>전화번호가 없다면 이메일을 꼭 입력해주세요.</div>
+      <input type="email" id="contactEmailInput" class="text-input" placeholder="예: example@gmail.com" value="${contactEmail}" oninput="onContactEmailInput(); updateFinishBtn()" style="margin-bottom:12px">
+      <button id="finishBtn" class="nav-btn primary" style="width:100%" onclick="finishSubmission()" ${hasContact() ? '' : 'disabled'}>📊 견적 요청 하기</button>
+      <p id="finishHint" class="${hasContact() ? 'hidden' : ''}" style="font-size:12px;color:#B45309;margin-top:8px">⚠️ 전화번호 또는 이메일을 입력하셔야 견적 요청이 가능합니다.</p>
       <div class="nav-row" style="margin-top:12px">
         <button class="nav-btn secondary" onclick="contactBack('phone')">이전</button>
       </div>
