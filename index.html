@@ -978,7 +978,12 @@ function sortForOutput(list) {
     const idx = it.categoryKey ? CATEGORY_SORT_ORDER.indexOf(categories[it.categoryKey]?.name || '') : -1;
     return idx === -1 ? 999 : idx;
   };
-  return list.map((it, i) => ({ it, i })).sort((a, b) => orderOf(a.it) - orderOf(b.it) || a.i - b.i).map(x => x.it);
+  // 세트(pairId)로 묶인 항목은 세트의 첫 항목 자리에 모아서 붙여 출력
+  const firstIdx = {};
+  list.forEach((it, i) => { if (it.pairId && firstIdx[it.pairId] === undefined) firstIdx[it.pairId] = i; });
+  const groupOf = (it, i) => it.pairId ? firstIdx[it.pairId] : i;
+  return list.map((it, i) => ({ it, i, g: groupOf(it, i) }))
+    .sort((a, b) => orderOf(a.it) - orderOf(b.it) || a.g - b.g || a.i - b.i).map(x => x.it);
 }
 
 function addItem() {
@@ -1015,27 +1020,111 @@ function addFrameToDoor(id) {
 }
 
 // 세트로 연결된 짝 항목에 수량/위치를 복사 (난이도는 개별)
+// setMode: 'mirror' = 수량·위치 모두 같이 (문짝+문틀, 예전 세트 기본값) / 'loc' = 위치만 같이, 수량은 항목별 (붙박이장 등)
 function syncPair(item) {
   if (!item || !item.pairId) return;
+  const mirror = getSetMode(item) === 'mirror';
   items.forEach(o => {
     if (o !== item && o.pairId === item.pairId) {
-      o.quantity = item.quantity;
+      if (mirror) o.quantity = item.quantity;
       o.locations = [...(item.locations || [])];
     }
   });
+}
+
+// ───────── 세트(묶음) ─────────
+function getSetMode(item) { return item.setMode === 'loc' ? 'loc' : 'mirror'; }
+function escHtml(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function setMembers(pid) { return items.filter(it => it.pairId === pid); }
+function setLabelFor(catKey) {
+  if (catKey === 'doors') return '문 세트';
+  if (catKey === 'builtin_furniture') return '붙박이장';
+  return ((categories[catKey] && categories[catKey].name) || '항목') + ' 세트';
+}
+// 세트 이름: 직접 지은 이름 > "위치 + 종류" (예: 작은방 붙박이장) > "종류 + 번호"
+function getSetName(pid) {
+  const members = setMembers(pid);
+  if (members.length === 0) return '세트';
+  const named = members.find(m => m.setName && m.setName.trim());
+  if (named) return named.setName.trim();
+  const first = members[0];
+  const label = setLabelFor(first.categoryKey);
+  const locs = (first.locations && first.locations.length) ? first.locations : (first.location ? [first.location] : []);
+  if (locs.length) return `${locs.join('·')} ${label}`;
+  const pids = [];
+  sortForOutput(items.filter(it => it.pairId && it.categoryKey === first.categoryKey)).forEach(it => { if (!pids.includes(it.pairId)) pids.push(it.pairId); });
+  return `${label} ${pids.indexOf(pid) + 1}`;
+}
+let _setTotals = {};
+function setTotalText(pid) { return _setTotals[pid] != null ? _setTotals[pid].toLocaleString('ko-KR') : '-'; }
+function renameSet(pid) {
+  const cur = getSetName(pid);
+  const v = prompt('세트 이름 (비우면 위치에 따라 자동으로 붙습니다)', cur);
+  if (v === null) return;
+  setMembers(pid).forEach(m => { if (v.trim()) m.setName = v.trim(); else delete m.setName; });
+  renderItems();
+  updateTotal();
+}
+function newSetId() { return 'set_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6); }
+// 붙박이 문짝 카드의 "틀까지 세트로 묶기": 붙박이 가구 틀을 바로 아래에 추가하고 묶음 (위치만 같이, 수량은 각자)
+function addFrameToBuiltin(id) {
+  const door = items.find(it => it.id === id);
+  if (!door || door.pairId) return;
+  const pairId = newSetId();
+  door.pairId = pairId;
+  door.setMode = 'loc';
+  const frame = {
+    id: nextId++, categoryKey: 'builtin_furniture', itemKey: 'builtin_frame',
+    quantity: 1, difficulty: door.difficulty,
+    locations: [...(door.locations || [])], pairId, setMode: 'loc'
+  };
+  items.splice(items.indexOf(door) + 1, 0, frame);
+  renderItems();
+  updateTotal();
+  setTimeout(() => {
+    const el = document.getElementById(`item-card-${frame.id}`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 50);
+}
+// 위치만 같이 쓰는 세트('loc')에 다른 항목을 넣기 (같은 대분류 안에서)
+function joinableSets(item) {
+  const pids = [];
+  items.forEach(o => {
+    if (o !== item && o.pairId && getSetMode(o) === 'loc' && o.categoryKey === item.categoryKey && !pids.includes(o.pairId)) pids.push(o.pairId);
+  });
+  return pids;
+}
+function joinSet(id, pid) {
+  const item = items.find(it => it.id === id);
+  if (!item || !pid) return;
+  const ref = setMembers(pid)[0];
+  if (!ref) return;
+  item.pairId = pid;
+  item.setMode = 'loc';
+  if (ref.setName) item.setName = ref.setName;
+  item.locations = [...(ref.locations || [])];
+  renderItems();
+  updateTotal();
+}
+// 항목 삭제 등으로 혼자 남은 세트는 풀어 줌
+function cleanupSingleSets() {
+  const count = {};
+  items.forEach(it => { if (it.pairId) count[it.pairId] = (count[it.pairId] || 0) + 1; });
+  items.forEach(it => { if (it.pairId && count[it.pairId] < 2) { delete it.pairId; delete it.setMode; delete it.setName; } });
 }
 
 function unlinkPair(id) {
   const item = items.find(it => it.id === id);
   if (!item || !item.pairId) return;
   const pid = item.pairId;
-  items.forEach(o => { if (o.pairId === pid) delete o.pairId; });
+  items.forEach(o => { if (o.pairId === pid) { delete o.pairId; delete o.setMode; delete o.setName; } });
   renderItems();
   updateTotal();
 }
 
 function removeItem(id) {
   items = items.filter(it => it.id !== id);
+  cleanupSingleSets();
   renderItems();
   updateTotal();
 }
@@ -1073,13 +1162,15 @@ function renderItemCard(item, idx) {
         <span class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white" style="background:var(--brand)">${_outNo[item.id] || '·'}</span>
         <span class="font-semibold text-sm">${catInfo ? catLabel(item.categoryKey) : '항목 선택 필요'}</span>
         ${itemInfo ? `<span class="badge">${itemInfo.name}</span>` : ''}
-        ${item.pairId ? `<span class="badge" style="background:#DBEAFE;color:#1D4ED8" title="문짝+문틀 세트: 수량·위치가 함께 변경됩니다 (난이도는 개별)">🔗 세트</span><button onclick="unlinkPair(${item.id})" style="background:none;border:none;color:#94A3B8;font-size:11px;text-decoration:underline;cursor:pointer">연결 해제</button>` : ''}
+        
       </div>
       <div class="flex items-center gap-2">
         ${subtotal > 0 ? `<span class="subtotal-pill">${subtotal.toLocaleString('ko-KR')} 원</span>` : ''}
         <button onclick="removeItem(${item.id})" class="danger-btn" style="padding:4px 10px;font-size:12px">✕</button>
       </div>
     </div>
+
+    ${item.pairId ? `<div class="mb-3 flex items-center gap-2 flex-wrap"><button type="button" onclick="renameSet('${item.pairId}')" class="badge" style="background:#DBEAFE;color:#1D4ED8;border:none;cursor:pointer" title="${getSetMode(item) === 'mirror' ? '수량·위치가 함께 변경됩니다' : '위치가 함께 변경됩니다 (수량은 항목별)'} · 난이도는 개별 · 눌러서 세트 이름 바꾸기">🔗 ${escHtml(getSetName(item.pairId))} · 세트 합계 <span data-set-total="${item.pairId}">${setTotalText(item.pairId)}</span>원</button><button onclick="unlinkPair(${item.id})" style="background:none;border:none;color:#94A3B8;font-size:11px;text-decoration:underline;cursor:pointer">연결 해제</button></div>` : ''}
 
     <!-- Category -->
     <div class="mb-3">
@@ -1113,6 +1204,19 @@ function renderItemCard(item, idx) {
     ${(itemInfo && !item.pairId && item.categoryKey === 'doors' && (item.itemKey === 'door' || item.itemKey === 'glass_inserted_door')) ? `
     <div class="mb-3">
       <button type="button" onclick="addFrameToDoor(${item.id})" class="tag-btn" style="background:#EFF6FF;color:#1D4ED8;border:1.5px solid #BFDBFE;font-weight:700">🔗 문틀까지 세트 시공 (문틀 추가)</button>
+    </div>` : ''}
+
+    ${(itemInfo && !item.pairId && item.categoryKey === 'builtin_furniture' && /^builtin_door_/.test(item.itemKey)) ? `
+    <div class="mb-3">
+      <button type="button" onclick="addFrameToBuiltin(${item.id})" class="tag-btn" style="background:#EFF6FF;color:#1D4ED8;border:1.5px solid #BFDBFE;font-weight:700">🔗 틀까지 세트로 묶기 (붙박이 틀 추가)</button>
+    </div>` : ''}
+
+    ${(itemInfo && !item.pairId && joinableSets(item).length) ? `
+    <div class="mb-3">
+      <select onchange="joinSet(${item.id}, this.value)" style="border:1.5px solid #BFDBFE;border-radius:8px;padding:6px 10px;font-size:12px;color:#1D4ED8;background:#EFF6FF;font-weight:700">
+        <option value="">🔗 기존 세트에 넣기…</option>
+        ${joinableSets(item).map(pid => `<option value="${pid}">${escHtml(getSetName(pid))}</option>`).join('')}
+      </select>
     </div>` : ''}
 
     ${itemInfo ? `
@@ -1191,7 +1295,7 @@ function setQty(id, val) {
   if (!item) return;
   const n = parseInt(val);
   item.quantity = isNaN(n) || n < 1 ? 1 : n;
-  if (item.pairId) { syncPair(item); renderItems(); }
+  if (item.pairId) { syncPair(item); if (getSetMode(item) === 'mirror') renderItems(); }
   updateTotal();
 }
 
@@ -1324,11 +1428,18 @@ function calculateTotal(showFull = true) {
     total += subtotal;
     laborCost += subtotal * (laborRatioPct / 100);
     materialCost += subtotal * (materialRatioPct / 100);
-    computed.push({ id: item.id, idx: idx + 1, categoryKey: item.categoryKey, name: info.name, quantity: item.quantity, unit: info.unit, adjustedPrice, subtotal, location: formatLocations(item) });
+    computed.push({ id: item.id, idx: idx + 1, categoryKey: item.categoryKey, name: info.name, pairId: item.pairId || null, quantity: item.quantity, unit: info.unit, adjustedPrice, subtotal, location: formatLocations(item) });
   });
 
   laborCost = Math.round(laborCost / 1000) * 1000;
   materialCost = Math.round(materialCost / 1000) * 1000;
+
+  // 세트 합계 (2개 이상 묶인 세트만)
+  const setCount = {};
+  _setTotals = {};
+  computed.forEach(it => { if (it.pairId) { setCount[it.pairId] = (setCount[it.pairId] || 0) + 1; _setTotals[it.pairId] = (_setTotals[it.pairId] || 0) + it.subtotal; } });
+  const isSetRow = it => it.pairId && setCount[it.pairId] >= 2;
+  document.querySelectorAll('[data-set-total]').forEach(el => { el.textContent = setTotalText(el.getAttribute('data-set-total')); });
 
   // 자재 업그레이드 인상금액 합계 (부가세 별도) — 최종 견적에 합산 반영
   const materialUpchargeTotal = (typeof materialUpcharges !== 'undefined' ? materialUpcharges : [])
@@ -1381,6 +1492,7 @@ function calculateTotal(showFull = true) {
   // Group rows by category
   let rowsHTML = '';
   let lastCatKey = null;
+  const summarySetsDone = {};
   computed.forEach(it => {
     const catKey = it.categoryKey;
     if (catKey !== lastCatKey) {
@@ -1393,8 +1505,16 @@ function calculateTotal(showFull = true) {
     </div>`;
       lastCatKey = catKey;
     }
+    if (isSetRow(it) && !summarySetsDone[it.pairId]) {
+      summarySetsDone[it.pairId] = true;
+      rowsHTML += `
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0 2px 8px;font-size:13px;font-weight:700;color:#1D4ED8">
+      <span>🔗 ${escHtml(getSetName(it.pairId))} <span style="font-weight:500;font-size:11px;color:var(--muted)">세트</span></span>
+      <span>${_setTotals[it.pairId].toLocaleString('ko-KR')} 원</span>
+    </div>`;
+    }
     rowsHTML += `
-    <div class="summary-row text-sm" style="padding-left:8px">
+    <div class="summary-row text-sm" style="padding-left:${isSetRow(it) ? '22px' : '8px'}">
       <span>${it.idx}. ${it.name}${it.location ? ` <span style="color:var(--brand);font-size:11px">${it.location}</span>` : ''}</span>
       <span style="color:var(--muted)">${it.quantity}${it.unit} × ${it.adjustedPrice.toLocaleString('ko-KR')}원 =
         <strong style="color:var(--text)">${it.subtotal.toLocaleString('ko-KR')}원</strong>
@@ -1483,6 +1603,10 @@ function buildPDFContent(computed, total, disc, discountedTotal, totalWithVAT, l
         });
         let rows = '';
         let lastCk = null;
+        const pdfSetsDone = {};
+        const pdfSetCount = {}, pdfSetTotal = {};
+        computed.forEach(it => { if (it.pairId) { pdfSetCount[it.pairId] = (pdfSetCount[it.pairId] || 0) + 1; pdfSetTotal[it.pairId] = (pdfSetTotal[it.pairId] || 0) + it.subtotal; } });
+        const isSetRow = it => it.pairId && pdfSetCount[it.pairId] >= 2;
         computed.forEach(it => {
           const ck = it.categoryKey;
           if (ck !== lastCk) {
@@ -1492,9 +1616,16 @@ function buildPDFContent(computed, total, disc, discountedTotal, totalWithVAT, l
             </tr>`;
             lastCk = ck;
           }
+          if (isSetRow(it) && !pdfSetsDone[it.pairId]) {
+            pdfSetsDone[it.pairId] = true;
+            rows += `<tr style="background:#F8FAFC">
+              <td colspan="5" style="border:1px solid #e2e8f0;padding:6px 10px 6px 18px;font-weight:700;color:#334155">${escHtml(getSetName(it.pairId))} <span style="font-weight:500;font-size:11px;color:#64748b">세트 합계</span></td>
+              <td style="border:1px solid #e2e8f0;padding:6px 10px;text-align:right;font-weight:700;color:#334155">${pdfSetTotal[it.pairId].toLocaleString('ko-KR')}</td>
+            </tr>`;
+          }
           rows += `<tr>
             <td style="border:1px solid #e2e8f0;padding:6px 10px 6px 18px">${clickableNumbers ? `<button type="button" onclick="jumpToItem(${it.id})" style="background:#EFF6FF;color:#2563EB;border:1px solid #BFDBFE;border-radius:6px;width:26px;height:26px;font-weight:700;font-size:12px;cursor:pointer">${it.idx}</button>` : it.idx}</td>
-            <td style="border:1px solid #e2e8f0;padding:6px 10px 6px 18px">${it.name}${it.location ? ` ${it.location}` : ''}</td>
+            <td style="border:1px solid #e2e8f0;padding:6px 10px 6px ${isSetRow(it) ? '32px' : '18px'}">${isSetRow(it) ? '<span style="color:#94A3B8">└ </span>' : ''}${it.name}${it.location ? ` ${it.location}` : ''}</td>
             <td style="border:1px solid #e2e8f0;padding:6px 10px;text-align:center">${it.quantity}</td>
             <td style="border:1px solid #e2e8f0;padding:6px 10px;text-align:center">${it.unit}</td>
             <td style="border:1px solid #e2e8f0;padding:6px 10px;text-align:right">${it.adjustedPrice.toLocaleString('ko-KR')}</td>
