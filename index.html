@@ -688,7 +688,7 @@ const { jsPDF } = window.jspdf;
 
 const categories = {
   'doors': {
-    name: '문짝류', pictogram: '🚪',
+    name: '문짝류',
     items: {
       'door':              { name: '문짝',                   basePrice: 70000,  unit: 'ea' },
       'door_frame':        { name: '문틀(공틀)',               basePrice: 60000,  unit: 'ea' },
@@ -701,7 +701,7 @@ const categories = {
     }
   },
   'sash': {
-    name: '샷시류', pictogram: '🪟',
+    name: '샷시류',
     items: {
       'high_sash_large':  { name: '하이샷시 대창', basePrice: 150000, unit: 'ea' },
       'high_sash_medium': { name: '하이샷시 중창', basePrice: 120000, unit: 'ea' },
@@ -714,7 +714,7 @@ const categories = {
     }
   },
   'molding': {
-    name: '몰딩류', pictogram: '🖼️',
+    name: '몰딩류',
     items: {
       'ceiling_molding': { name: '천정 몰딩',          basePrice: 6000,   unit: 'm'  },
       'baseboard':       { name: '걸레받이',            basePrice: 4000,   unit: 'm'  },
@@ -726,7 +726,7 @@ const categories = {
     }
   },
   'builtin_furniture': {
-    name: '붙박이 가구', pictogram: '🗄️',
+    name: '붙박이 가구',
     items: {
       'builtin_door_large':  { name: '붙박이 문짝 대(신발장·붙박이장)', basePrice: 33000,  unit: 'ea' },
       'builtin_door_medium': { name: '붙박이 문짝 중',                  basePrice: 20000,  unit: 'ea' },
@@ -739,7 +739,7 @@ const categories = {
     }
   },
   'kitchen_furniture': {
-    name: '주방 가구', pictogram: '🍳',
+    name: '주방 가구',
     items: {
       'sink_door':              { name: '싱크대 문짝',       basePrice: 15000,  unit: 'ea' },
       'kitchen_storage_door':   { name: '주방수납장 문짝',   basePrice: 20000,  unit: 'ea' },
@@ -752,7 +752,7 @@ const categories = {
     }
   },
   'misc': {
-    name: '기타 작업', pictogram: '🔧',
+    name: '기타 작업',
     items: {
       'silicone_work':   { name: '실리콘 작업',  basePrice: 170000, unit: 'ea' },
       'putty_work':      { name: '퍼티 작업',    basePrice: 120000, unit: 'ea' },
@@ -763,6 +763,34 @@ const categories = {
     }
   }
 };
+
+// 시공 항목 픽토그램 (SVG, 24x24 선형). 원본: aiwork/tools/make_pictograms.py
+const CATEGORY_ICONS = {
+  'doors': '<path d="M3 21h18"/> <path d="M5.5 21V3h13v18"/> <rect x="8.5" y="6" width="7" height="5" rx="1"/> <path d="M14 14.5h2"/>',
+  'sash': '<rect x="3" y="3" width="18" height="18" rx="1.5"/> <path d="M12 3v18"/> <path d="M6 9.5 9 6.5"/> <path d="M15 9.5l3-3"/> <path d="M9.5 12.5v3M14.5 12.5v3"/>',
+  'molding': '<path d="M5 3h16"/> <path d="M5 3v18"/> <path d="M3 21h18"/> <path d="M5 11.5h1.5a2 2 0 0 0 2-2V8.5a2 2 0 0 1 2-2h.5a2 2 0 0 0 2-2V3"/> <path d="M5 16.5h2a1.5 1.5 0 0 1 1.5 1.5v3"/>',
+  'builtin_furniture': '<rect x="4" y="3" width="16" height="18" rx="1"/> <path d="M12 3v15"/> <path d="M4 18h16"/> <path d="M10 9.5v3M14 9.5v3"/>',
+  'kitchen_furniture': '<rect x="4" y="3" width="16" height="4.5" rx="1"/> <path d="M12 3v4.5"/> <path d="M2.5 13h19"/> <path d="M4 13v8h16v-8"/> <path d="M12 13v8"/> <path d="M10 15.5v2M14 15.5v2"/> <path d="M15.5 13v-2a1.25 1.25 0 0 1 2.5 0"/>',
+  'misc': '<rect x="6" y="6" width="11.5" height="5" rx="1"/> <path d="M6 7 2.5 8.5 6 10"/> <path d="M17.5 4.5v8"/> <path d="M17.5 8.5h4M21.5 7v3"/> <path d="M17.5 12.5l1.5 7.5"/> <path d="M15 11.5l1 5"/>'
+};
+function catIcon(key, size = 18) {
+  const body = CATEGORY_ICONS[key];
+  if (!body) return '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;flex-shrink:0;position:relative;top:-1px" aria-hidden="true">${body}</svg>`;
+}
+// PDF·웹 견적서용: html2canvas가 인라인 SVG 위치를 어긋나게 그려서, 색을 고정한 <img>로 넣는다.
+function catIconImg(key, size = 16, color = '#1D4ED8') {
+  const body = CATEGORY_ICONS[key];
+  if (!body) return '';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  return `<img src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}" width="${size}" height="${size}" alt="" data-pdf-icon style="display:inline-block;vertical-align:middle;margin:0">`;
+}
+function catLabel(key, size = 18, imgColor = null) {
+  const cat = categories[key];
+  if (!cat) return '';
+  const icon = imgColor ? catIconImg(key, size, imgColor) : catIcon(key, size);
+  return `<span style="white-space:nowrap">${icon}<span style="vertical-align:middle;margin-left:6px">${cat.name}</span></span>`;
+}
 
 // 단가 관리 '기본값으로 되돌리기' 기능을 위한 원본 스냅샷 (로드 시 override 적용 전 상태)
 const ORIGINAL_PRICES = JSON.parse(JSON.stringify(
@@ -1043,7 +1071,7 @@ function renderItemCard(item, idx) {
     <div class="flex items-center justify-between mb-3">
       <div class="flex items-center gap-2">
         <span class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white" style="background:var(--brand)">${_outNo[item.id] || '·'}</span>
-        <span class="font-semibold text-sm">${catInfo ? catInfo.pictogram + ' ' + catInfo.name : '항목 선택 필요'}</span>
+        <span class="font-semibold text-sm">${catInfo ? catLabel(item.categoryKey) : '항목 선택 필요'}</span>
         ${itemInfo ? `<span class="badge">${itemInfo.name}</span>` : ''}
         ${item.pairId ? `<span class="badge" style="background:#DBEAFE;color:#1D4ED8" title="문짝+문틀 세트: 수량·위치가 함께 변경됩니다 (난이도는 개별)">🔗 세트</span><button onclick="unlinkPair(${item.id})" style="background:none;border:none;color:#94A3B8;font-size:11px;text-decoration:underline;cursor:pointer">연결 해제</button>` : ''}
       </div>
@@ -1060,7 +1088,7 @@ function renderItemCard(item, idx) {
         ${Object.keys(categories).map(key => `
           <button class="tag-btn ${item.categoryKey === key ? 'selected' : ''}"
             onclick="setCategory(${item.id}, '${key}')">
-            ${categories[key].pictogram} ${categories[key].name}
+            ${catLabel(key, 16)}
           </button>
         `).join('')}
       </div>
@@ -1296,7 +1324,7 @@ function calculateTotal(showFull = true) {
     total += subtotal;
     laborCost += subtotal * (laborRatioPct / 100);
     materialCost += subtotal * (materialRatioPct / 100);
-    computed.push({ id: item.id, idx: idx + 1, categoryKey: item.categoryKey, name: `${cat.pictogram} ${info.name}`, quantity: item.quantity, unit: info.unit, adjustedPrice, subtotal, location: formatLocations(item) });
+    computed.push({ id: item.id, idx: idx + 1, categoryKey: item.categoryKey, name: info.name, quantity: item.quantity, unit: info.unit, adjustedPrice, subtotal, location: formatLocations(item) });
   });
 
   laborCost = Math.round(laborCost / 1000) * 1000;
@@ -1346,7 +1374,7 @@ function calculateTotal(showFull = true) {
   const catTotals = {};
   computed.forEach(it => {
     const catKey = it.categoryKey;
-    if (!catTotals[catKey]) catTotals[catKey] = { name: categories[catKey].pictogram + ' ' + categories[catKey].name, total: 0 };
+    if (!catTotals[catKey]) catTotals[catKey] = { name: catLabel(catKey, 16), total: 0 };
     catTotals[catKey].total += it.subtotal;
   });
 
@@ -1450,7 +1478,7 @@ function buildPDFContent(computed, total, disc, discountedTotal, totalWithVAT, l
         const ct = {};
         computed.forEach(it => {
           const ck = it.categoryKey;
-          if (!ct[ck]) ct[ck] = { name: categories[ck].pictogram + ' ' + categories[ck].name, total: 0 };
+          if (!ct[ck]) ct[ck] = { name: catLabel(ck, 16, '#1D4ED8'), total: 0 };
           ct[ck].total += it.subtotal;
         });
         let rows = '';
@@ -1775,7 +1803,7 @@ function renderPriceCategoryRows() {
     return `
       <div style="margin-bottom:18px">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
-          <p style="font-size:13px;font-weight:800;color:#2563EB">${cat.pictogram} ${cat.name}</p>
+          <p style="font-size:13px;font-weight:800;color:#2563EB">${catLabel(catKey, 16)}</p>
           <button type="button" onclick="${isAddFormOpen ? 'cancelAddPriceItem()' : `openAddPriceItemForm('${catKey}')`}"
             style="background:${isAddFormOpen ? '#F1F5F9' : '#EFF6FF'};color:${isAddFormOpen ? '#475569' : '#2563EB'};border:1px solid ${isAddFormOpen ? '#E2E8F0' : '#BFDBFE'};border-radius:8px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer">
             ${isAddFormOpen ? '닫기' : '+ 항목추가'}
@@ -3332,7 +3360,13 @@ async function exportToPDF() {
     ctaEls.forEach(el => { el.style.display = 'none'; });
     // Render at 2x for sharpness
     let canvas;
-    try { canvas = await html2canvas(area, { scale: 2, useCORS: true, scrollY: 0 }); }
+    try {
+      canvas = await html2canvas(area, {
+        scale: 2, useCORS: true, scrollY: 0,
+        // html2canvas는 글자를 실제보다 약간 아래에 그려서, 항목 아이콘도 같은 만큼 내려 줄을 맞춘다
+        onclone: (doc) => doc.querySelectorAll('[data-pdf-icon]').forEach(el => { el.style.position = 'relative'; el.style.top = '3px'; })
+      });
+    }
     finally { ctaEls.forEach(el => { el.style.display = ''; }); }
     const imgData = canvas.toDataURL('image/png');
 
@@ -3496,7 +3530,7 @@ function initCatAdjControls() {
     const cat = categories[key];
     return `
     <div class="flex items-center gap-2">
-      <span class="text-sm" style="width:100px;flex-shrink:0">${cat.pictogram} ${cat.name}</span>
+      <span class="text-sm" style="width:100px;flex-shrink:0">${catLabel(key, 16)}</span>
       <button onclick="adjustCat('${key}', -1)" class="qty-btn" style="width:34px;height:28px;font-size:13px;border-color:#FECACA;color:#ef4444">−</button>
       <span id="catAdj-label-${key}" class="text-xs font-bold text-center" style="width:50px;flex-shrink:0;color:var(--muted)">±0%</span>
       <button onclick="adjustCat('${key}', 1)" class="qty-btn" style="width:34px;height:28px;font-size:13px;border-color:#BBF7D0;color:#16a34a">+</button>

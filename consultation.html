@@ -61,6 +61,8 @@
     transition: all .15s;
   }
   .choice-btn .emoji { font-size: 26px; }
+  .choice-btn .cat-icon { display: flex; color: #475569; }
+  .choice-btn.selected .cat-icon { color: var(--brand); }
   .choice-btn.selected { border-color: var(--brand); background: var(--brand-light); color: var(--brand); }
 
   .entry-card {
@@ -414,6 +416,21 @@ const CATEGORY_DEFS = {
     ]
   }
 };
+
+// 시공 항목 픽토그램 (SVG, 24x24 선형). 원본: aiwork/tools/make_pictograms.py
+// 화면에는 이 아이콘을 쓰고, 카톡 복사용 글자(리포트)에는 emoji를 그대로 쓴다.
+const CATEGORY_ICONS = {
+  doors: '<path d="M3 21h18"/> <path d="M5.5 21V3h13v18"/> <rect x="8.5" y="6" width="7" height="5" rx="1"/> <path d="M14 14.5h2"/>',
+  sash: '<rect x="3" y="3" width="18" height="18" rx="1.5"/> <path d="M12 3v18"/> <path d="M6 9.5 9 6.5"/> <path d="M15 9.5l3-3"/> <path d="M9.5 12.5v3M14.5 12.5v3"/>',
+  molding: '<path d="M5 3h16"/> <path d="M5 3v18"/> <path d="M3 21h18"/> <path d="M5 11.5h1.5a2 2 0 0 0 2-2V8.5a2 2 0 0 1 2-2h.5a2 2 0 0 0 2-2V3"/> <path d="M5 16.5h2a1.5 1.5 0 0 1 1.5 1.5v3"/>',
+  builtin_furniture: '<rect x="4" y="3" width="16" height="18" rx="1"/> <path d="M12 3v15"/> <path d="M4 18h16"/> <path d="M10 9.5v3M14 9.5v3"/>',
+  kitchen_furniture: '<rect x="4" y="3" width="16" height="4.5" rx="1"/> <path d="M12 3v4.5"/> <path d="M2.5 13h19"/> <path d="M4 13v8h16v-8"/> <path d="M12 13v8"/> <path d="M10 15.5v2M14 15.5v2"/> <path d="M15.5 13v-2a1.25 1.25 0 0 1 2.5 0"/>'
+};
+function catIcon(key, size = 18) {
+  const body = CATEGORY_ICONS[key];
+  if (!body) return '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;flex-shrink:0;position:relative;top:-1px" aria-hidden="true">${body}</svg>`;
+}
 
 const PYEONG_RANGES = ['10평대', '20평대', '30평대', '40평대 이상', '✏️ 직접 입력'];
 
@@ -796,7 +813,7 @@ function renderStepCategories() {
     const isSel = selectedCategories.includes(key);
     return `
       <div class="choice-btn ${isSel ? 'selected' : ''}" onclick="toggleCategory('${key}')">
-        <span class="emoji">${def.emoji}</span>
+        <span class="cat-icon">${catIcon(key, 30)}</span>
         <span>${def.label}</span>
       </div>
     `;
@@ -941,7 +958,7 @@ function renderStepQuantities(catKey) {
 
   return `
     <div class="step">
-      <div class="step-label">STEP ${stepNum} · ${def.emoji} ${def.label}</div>
+      <div class="step-label">STEP ${stepNum} · ${catIcon(catKey, 14)} ${def.label}</div>
       <div class="step-question">${def.label} 시공이<br>필요하신가요?</div>
       <button class="category-all-btn ${isAll ? 'active' : ''}" onclick="toggleCategoryAll('${catKey}')">
         ${isAll ? '✅ 전체 해당으로 선택됨' : `${def.label} 전체 해당해요`}
@@ -1206,7 +1223,7 @@ function renderStepSummary() {
       if (itemsInCat.length === 0 && !isAll && !note) return '';
       return `
         <div class="summary-cat">
-          <div class="summary-cat-title">${def.emoji} ${def.label}${isAll ? ' <span style="color:var(--accent)">· 전체 해당</span>' : ''}</div>
+          <div class="summary-cat-title">${catIcon(catKey, 16)} ${def.label}${isAll ? ' <span style="color:var(--accent)">· 전체 해당</span>' : ''}</div>
           ${itemsInCat.map(it => `
             <div class="summary-item"><span>${it._name}</span>${(catKey === 'doors' || catKey === 'molding' || catKey === 'builtin_furniture' || catKey === 'kitchen_furniture') ? '<span class="cnt">✓</span>' : `<span class="cnt">${it.quantity}개</span>`}</div>
           `).join('')}
