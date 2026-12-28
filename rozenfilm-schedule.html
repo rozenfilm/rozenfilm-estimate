@@ -177,7 +177,7 @@
   <!-- Firebase -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-    import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut, onAuthStateChanged, updatePassword, EmailAuthProvider, reauthenticateWithCredential }
+    import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut, onAuthStateChanged, updatePassword, EmailAuthProvider, reauthenticateWithCredential, sendPasswordResetEmail }
       from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
     import { getFirestore, collection, doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc, query, orderBy }
       from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -197,12 +197,22 @@
 
     window._auth = auth;
     window._db = db;
-    window._fbFns = { signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut, onAuthStateChanged, updatePassword, EmailAuthProvider, reauthenticateWithCredential,
+    window._fbFns = { signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut, onAuthStateChanged, updatePassword, EmailAuthProvider, reauthenticateWithCredential, sendPasswordResetEmail,
       collection, doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc, query, orderBy };
 
     onAuthStateChanged(auth, async (user) => {
       if (user) {
         window._user = user;
+        let gate = 'approved';
+        try { gate = await ensureUserProfile(user); }
+        catch (e) { console.warn('프로필 확인 실패(규칙 미설정 가능):', e); window._profileError = e; }
+        if (gate !== 'approved') {
+          document.getElementById('loginScreen').classList.add('hidden');
+          document.getElementById('appScreen').classList.add('hidden');
+          showGateScreen(gate);
+          return;
+        }
+        document.getElementById('gateScreen').classList.add('hidden');
         document.getElementById('loginScreen').classList.add('hidden');
         document.getElementById('appScreen').classList.remove('hidden');
         await loadWorkers();
@@ -220,8 +230,14 @@
             salesTabBtn.classList.add('hidden');
           }
         }
+        const adminTabBtn = document.getElementById('tab-admin');
+        if (adminTabBtn) {
+          adminTabBtn.classList.toggle('hidden', user.email !== 'kilaloss2@gmail.com');
+          if (user.email === 'kilaloss2@gmail.com') { try { adminRefreshBadge(); } catch (e) {} }
+        }
       } else {
         window._user = null;
+        document.getElementById('gateScreen').classList.add('hidden');
         document.getElementById('loginScreen').classList.remove('hidden');
         document.getElementById('appScreen').classList.add('hidden');
       }
@@ -270,6 +286,20 @@
   </div>
 </div>
 
+<!-- ─── 승인대기 / 차단 안내 ─── -->
+<div id="gateScreen" class="fixed inset-0 flex items-center justify-center z-50 hidden"
+  style="background:linear-gradient(135deg,#1A365D 0%,#2B6CB0 100%)">
+  <div style="background:#fff;border-radius:20px;padding:32px 36px;width:400px;max-width:90vw;box-shadow:0 24px 64px rgba(0,0,0,.3);text-align:center">
+    <p style="font-size:40px" id="gateIcon">⏳</p>
+    <p style="font-size:18px;font-weight:800;margin-top:8px" id="gateTitle">승인 대기 중</p>
+    <p style="font-size:13px;color:#718096;margin-top:8px;line-height:1.6" id="gateMsg"></p>
+    <div class="flex gap-2" style="margin-top:20px">
+      <button onclick="location.reload()" id="gateRetryBtn" class="btn-primary flex-1">승인 확인(새로고침)</button>
+      <button onclick="doLogout()" class="btn-secondary">로그아웃</button>
+    </div>
+  </div>
+</div>
+
 <!-- ─── APP ─── -->
 <div id="appScreen" class="hidden">
 
@@ -297,6 +327,10 @@
         <button onclick="switchTab('sales')" id="tab-sales"
           class="tab-btn hidden" style="padding:5px 14px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;color:rgba(255,255,255,.6);background:transparent">
           💰 매출
+        </button>
+        <button onclick="switchTab('admin')" id="tab-admin"
+          class="tab-btn hidden" style="padding:5px 14px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;color:rgba(255,255,255,.6);background:transparent">
+          🛡️ 관리자<span id="adminPendingBadge" class="hidden" style="margin-left:5px;background:#E53E3E;color:#fff;border-radius:10px;padding:0 6px;font-size:11px"></span>
         </button>
       </div>
       <button onclick="openPwModal()" style="background:rgba(255,255,255,.15);border:none;color:#fff;border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer">🔑 비번변경</button>
@@ -401,6 +435,51 @@
       <button onclick="openAddWorkerModal()" class="btn-primary">+ 팀원 추가</button>
     </div>
     <div id="workerManageList" class="space-y-2"></div>
+  </div>
+
+  <!-- ─── 🛡️ ADMIN TAB ─── -->
+  <div id="view-admin" class="hidden p-4" style="max-width:900px;margin:0 auto">
+    <h2 style="font-size:20px;font-weight:800;margin-bottom:12px">🛡️ 관리자 페이지</h2>
+
+    <div id="adminRulesWarn" class="hidden" style="background:#FFFBEB;border:1px solid #F6AD55;border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:12px;color:#744210;line-height:1.6">
+      ⚠️ 회원 정보를 읽거나 저장하지 못했습니다. Firebase <b>Firestore 보안 규칙</b>에 <code>schedule_users</code>, <code>schedule_settings</code> 규칙이 아직 없는 것 같습니다. 안내드린 규칙을 추가한 뒤 새로고침해 주세요.
+    </div>
+
+    <div class="grid gap-3 mb-3" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">
+      <div style="background:#fff;border-radius:12px;padding:12px;text-align:center;border:1px solid var(--border)"><p style="font-size:11px;color:#718096">전체 회원</p><p id="adminCntAll" style="font-size:22px;font-weight:800">-</p></div>
+      <div style="background:#fff;border-radius:12px;padding:12px;text-align:center;border:1px solid var(--border)"><p style="font-size:11px;color:#718096">승인 대기</p><p id="adminCntPending" style="font-size:22px;font-weight:800;color:#DD6B20">-</p></div>
+      <div style="background:#fff;border-radius:12px;padding:12px;text-align:center;border:1px solid var(--border)"><p style="font-size:11px;color:#718096">승인됨</p><p id="adminCntApproved" style="font-size:22px;font-weight:800;color:#276749">-</p></div>
+      <div style="background:#fff;border-radius:12px;padding:12px;text-align:center;border:1px solid var(--border)"><p style="font-size:11px;color:#718096">차단됨</p><p id="adminCntBlocked" style="font-size:22px;font-weight:800;color:#C53030">-</p></div>
+    </div>
+
+    <div style="background:#fff;border-radius:12px;padding:14px 16px;border:1px solid var(--border);margin-bottom:12px">
+      <label class="flex items-center gap-2" style="cursor:pointer;font-size:14px;font-weight:700">
+        <input type="checkbox" id="adminRequireApproval" onchange="adminToggleApproval(this.checked)" style="width:18px;height:18px">
+        가입 승인제 사용 <span style="font-size:12px;font-weight:500;color:#718096">(켜면 새로 가입한 회원은 승인 전까지 앱을 사용할 수 없습니다)</span>
+      </label>
+    </div>
+
+    <div style="background:#fff;border-radius:12px;padding:14px 16px;border:1px solid var(--border);margin-bottom:12px">
+      <div class="flex items-center gap-2 flex-wrap mb-3">
+        <h3 style="font-size:15px;font-weight:800;margin-right:auto">👥 회원 목록</h3>
+        <input id="adminSearch" class="input" style="max-width:200px;padding:6px 10px" placeholder="이름/이메일 검색" oninput="renderAdminUsers()">
+        <select id="adminFilter" class="input" style="max-width:120px;padding:6px 10px" onchange="renderAdminUsers()">
+          <option value="all">전체</option><option value="pending">승인 대기</option><option value="approved">승인됨</option><option value="blocked">차단됨</option>
+        </select>
+        <button onclick="renderAdminTab()" class="btn-secondary" style="padding:6px 12px;font-size:12px">🔄 새로고침</button>
+      </div>
+      <div id="adminUserList" class="space-y-2"></div>
+    </div>
+
+    <div style="background:#fff;border-radius:12px;padding:14px 16px;border:1px solid var(--border);margin-bottom:12px">
+      <h3 style="font-size:15px;font-weight:800;margin-bottom:8px">🔑 비밀번호 관리</h3>
+      <div class="flex gap-2 flex-wrap mb-2">
+        <input id="adminResetEmail" class="input" style="flex:1;min-width:200px" placeholder="재설정 메일을 보낼 이메일">
+        <button onclick="adminSendResetTyped()" class="btn-primary">재설정 메일 보내기</button>
+        <button onclick="openPwModal()" class="btn-secondary">내 비밀번호 변경</button>
+      </div>
+      <p style="font-size:11px;color:#718096;line-height:1.6">회원 목록의 🔑 버튼으로도 보낼 수 있습니다. 회원이 메일의 링크를 눌러 직접 새 비밀번호를 정합니다.<br>※ Firebase 보안상 관리자가 다른 회원의 비밀번호를 직접 지정하거나 계정 자체를 삭제하는 것은 이 앱(서버 없는 구조)에서는 불가능합니다. 접속을 막으려면 <b>차단</b>을 사용하세요.</p>
+    </div>
   </div>
 
   <!-- ─── 💰 SALES TAB ─── -->
@@ -1612,8 +1691,11 @@ async function doSignup() {
 
   try {
     const { createUserWithEmailAndPassword, updateProfile } = window._fbFns;
+    window._signingUp = true; window._signupName = name;
     const cred = await createUserWithEmailAndPassword(window._auth, email, pw);
     await updateProfile(cred.user, { displayName: name });
+    try { await window._fbFns.setDoc(window._fbFns.doc(window._db, 'schedule_users', cred.user.uid), { name }, { merge: true }); } catch (e) {}
+    window._signingUp = false;
     okEl.classList.remove('hidden');
     document.getElementById('signupName').value = '';
     document.getElementById('signupEmail').value = '';
@@ -1625,6 +1707,7 @@ async function doSignup() {
     else if (e.code === 'auth/invalid-email') errEl.textContent = '올바른 이메일 형식이 아닙니다.';
     else errEl.textContent = '오류: ' + e.message;
     errEl.classList.remove('hidden');
+    window._signingUp = false;
   }
 }
 
@@ -1638,6 +1721,188 @@ function doLogin() {
 }
 function doLogout() { window._fbFns.signOut(window._auth); }
 
+// ═══════════ 회원 관리 (관리자) ═══════════
+// 프로필 문서: schedule_users/{uid} = {uid,email,name,status:'pending'|'approved'|'blocked',createdAt,lastLoginAt,legacy,memo}
+// 설정 문서:   schedule_settings/auth = {requireApproval:boolean}
+async function ensureUserProfile(user) {
+  const { doc, getDoc, setDoc } = window._fbFns;
+  const db = window._db;
+  const admin = user.email === ADMIN_EMAIL;
+  const ref = doc(db, 'schedule_users', user.uid);
+  const snap = await getDoc(ref);
+  const now = Date.now();
+  let data;
+  if (!snap.exists()) {
+    let requireApproval = false;
+    try { const st = await getDoc(doc(db, 'schedule_settings', 'auth')); requireApproval = st.exists() && st.data().requireApproval === true; } catch (e) {}
+    data = {
+      uid: user.uid, email: user.email || '',
+      name: window._signupName || user.displayName || '',
+      status: (admin || !requireApproval) ? 'approved' : 'pending',
+      createdAt: now, lastLoginAt: now, legacy: !window._signingUp
+    };
+    await setDoc(ref, data);
+  } else {
+    data = snap.data();
+    const upd = { lastLoginAt: now, email: user.email || data.email || '' };
+    if (!data.name && user.displayName) upd.name = user.displayName;
+    if (admin && data.status !== 'approved') upd.status = 'approved';
+    await setDoc(ref, upd, { merge: true });
+    data = { ...data, ...upd };
+  }
+  window._userProfile = data;
+  return admin ? 'approved' : (data.status || 'approved');
+}
+
+function showGateScreen(status) {
+  const g = document.getElementById('gateScreen');
+  g.classList.remove('hidden');
+  const blocked = status === 'blocked';
+  document.getElementById('gateIcon').textContent = blocked ? '🚫' : '⏳';
+  document.getElementById('gateTitle').textContent = blocked ? '접속이 제한된 계정입니다' : '승인 대기 중';
+  document.getElementById('gateMsg').textContent = blocked
+    ? '관리자에 의해 이용이 제한되었습니다. 문의가 필요하면 관리자에게 연락해 주세요.'
+    : '가입이 완료되었습니다. 관리자가 승인하면 앱을 사용할 수 있습니다. 승인 후 아래 버튼을 눌러 주세요.';
+  document.getElementById('gateRetryBtn').classList.toggle('hidden', blocked);
+}
+
+let adminUsers = [];
+async function loadAdminUsers() {
+  const { collection, getDocs } = window._fbFns;
+  const snap = await getDocs(collection(window._db, 'schedule_users'));
+  adminUsers = [];
+  snap.forEach(d => adminUsers.push({ uid: d.id, ...d.data() }));
+  const order = { pending: 0, approved: 1, blocked: 2 };
+  adminUsers.sort((a, b) => (order[a.status] ?? 1) - (order[b.status] ?? 1) || (b.createdAt || 0) - (a.createdAt || 0));
+}
+async function adminRefreshBadge() {
+  try {
+    await loadAdminUsers();
+    const n = adminUsers.filter(u => u.status === 'pending').length;
+    const b = document.getElementById('adminPendingBadge');
+    b.textContent = n; b.classList.toggle('hidden', n === 0);
+  } catch (e) { /* 규칙 미설정 시 무시 */ }
+}
+async function renderAdminTab() {
+  if (!isAdmin()) return;
+  const warn = document.getElementById('adminRulesWarn');
+  warn.classList.add('hidden');
+  try {
+    await loadAdminUsers();
+    const { doc, getDoc } = window._fbFns;
+    try {
+      const st = await getDoc(doc(window._db, 'schedule_settings', 'auth'));
+      document.getElementById('adminRequireApproval').checked = st.exists() && st.data().requireApproval === true;
+    } catch (e) { warn.classList.remove('hidden'); }
+  } catch (e) {
+    console.warn(e); warn.classList.remove('hidden');
+  }
+  if (window._profileError) warn.classList.remove('hidden');
+  renderAdminUsers();
+}
+function adminFmt(ts) {
+  if (!ts) return '-';
+  const d = new Date(ts);
+  return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+function renderAdminUsers() {
+  const list = document.getElementById('adminUserList');
+  if (!list) return;
+  const q = (document.getElementById('adminSearch').value || '').trim().toLowerCase();
+  const f = document.getElementById('adminFilter').value;
+  const cnt = s => adminUsers.filter(u => (u.status || 'approved') === s).length;
+  document.getElementById('adminCntAll').textContent = adminUsers.length;
+  document.getElementById('adminCntPending').textContent = cnt('pending');
+  document.getElementById('adminCntApproved').textContent = cnt('approved');
+  document.getElementById('adminCntBlocked').textContent = cnt('blocked');
+  const b = document.getElementById('adminPendingBadge');
+  b.textContent = cnt('pending'); b.classList.toggle('hidden', cnt('pending') === 0);
+
+  const rows = adminUsers.filter(u => {
+    const st = u.status || 'approved';
+    if (f !== 'all' && st !== f) return false;
+    if (q && !((u.name || '') + ' ' + (u.email || '')).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  if (!rows.length) {
+    list.innerHTML = '<p style="font-size:13px;color:#A0AEC0;text-align:center;padding:16px">표시할 회원이 없습니다.<br><span style="font-size:11px">기존 회원은 이 업데이트 이후 처음 로그인할 때 목록에 나타납니다.</span></p>';
+    return;
+  }
+  const badge = { pending: ['승인 대기', '#FEEBC8', '#C05621'], approved: ['승인됨', '#C6F6D5', '#276749'], blocked: ['차단됨', '#FED7D7', '#C53030'] };
+  list.innerHTML = rows.map(u => {
+    const st = u.status || 'approved';
+    const [label, bg, fg] = badge[st] || badge.approved;
+    const isMe = u.email === ADMIN_EMAIL;
+    const uid = escHtml(u.uid);
+    const btn = (act, text, cls) => `<button onclick="adminAct('${act}',this.dataset.uid)" data-uid="${uid}" class="${cls || 'btn-secondary'}" style="padding:5px 10px;font-size:12px">${text}</button>`;
+    return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:${st === 'pending' ? '#FFFAF0' : '#fff'}">
+      <div class="flex items-center gap-2 flex-wrap">
+        <span style="font-weight:800;font-size:14px">${escHtml(u.name || '(이름 없음)')}</span>
+        <span style="background:${bg};color:${fg};border-radius:10px;padding:1px 8px;font-size:11px;font-weight:700">${label}</span>
+        ${isMe ? '<span style="background:#BEE3F8;color:#2B6CB0;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:700">관리자</span>' : ''}
+      </div>
+      <p style="font-size:12px;color:#4A5568;margin-top:2px;word-break:break-all">${escHtml(u.email || '')}</p>
+      <p style="font-size:11px;color:#A0AEC0;margin-top:2px">가입 ${adminFmt(u.createdAt)} · 최근 접속 ${adminFmt(u.lastLoginAt)}${u.legacy ? ' · 기존 회원' : ''}</p>
+      ${u.memo ? `<p style="font-size:12px;color:#744210;background:#FFFBEB;border-radius:6px;padding:4px 8px;margin-top:4px">📝 ${escHtml(u.memo)}</p>` : ''}
+      <div class="flex gap-1 flex-wrap" style="margin-top:8px">
+        ${isMe ? '' : (st !== 'approved' ? btn('approve', '✅ 승인', 'btn-primary') : '')}
+        ${isMe ? '' : (st !== 'blocked' ? btn('block', '🚫 차단', 'btn-danger') : btn('approve', '차단 해제'))}
+        ${btn('reset', '🔑 비번 재설정 메일')}
+        ${btn('rename', '✏️ 이름')}
+        ${btn('memo', '📝 메모')}
+      </div>
+    </div>`;
+  }).join('');
+}
+async function adminAct(act, uid) {
+  if (!isAdmin()) return;
+  const u = adminUsers.find(x => x.uid === uid);
+  if (!u) return;
+  const { doc, setDoc } = window._fbFns;
+  const ref = doc(window._db, 'schedule_users', uid);
+  try {
+    if (act === 'approve') {
+      await setDoc(ref, { status: 'approved' }, { merge: true }); u.status = 'approved';
+    } else if (act === 'block') {
+      if (!confirm(`${u.name || u.email} 님의 접속을 차단할까요?`)) return;
+      await setDoc(ref, { status: 'blocked' }, { merge: true }); u.status = 'blocked';
+    } else if (act === 'reset') {
+      await adminSendReset(u.email); return;
+    } else if (act === 'rename') {
+      const n = prompt('이름 수정', u.name || ''); if (n === null) return;
+      await setDoc(ref, { name: n.trim() }, { merge: true }); u.name = n.trim();
+    } else if (act === 'memo') {
+      const m = prompt('관리자 메모 (본인에게는 보이지 않습니다)', u.memo || ''); if (m === null) return;
+      await setDoc(ref, { memo: m.trim() }, { merge: true }); u.memo = m.trim();
+    }
+    renderAdminUsers();
+  } catch (e) { alert('저장 실패: ' + (e.code || e.message)); }
+}
+async function adminSendReset(email) {
+  if (!email) { alert('이메일이 없습니다.'); return; }
+  if (!confirm(`${email} 로 비밀번호 재설정 메일을 보낼까요?`)) return;
+  try {
+    await window._fbFns.sendPasswordResetEmail(window._auth, email);
+    alert('재설정 메일을 보냈습니다. (스팸함도 확인하도록 안내해 주세요)');
+  } catch (e) {
+    alert(e.code === 'auth/user-not-found' ? '가입되지 않은 이메일입니다.' : e.code === 'auth/invalid-email' ? '올바른 이메일 형식이 아닙니다.' : '발송 실패: ' + (e.code || e.message));
+  }
+}
+function adminSendResetTyped() {
+  const v = document.getElementById('adminResetEmail').value.trim();
+  adminSendReset(v);
+}
+async function adminToggleApproval(on) {
+  try {
+    const { doc, setDoc } = window._fbFns;
+    await setDoc(doc(window._db, 'schedule_settings', 'auth'), { requireApproval: !!on }, { merge: true });
+  } catch (e) {
+    alert('설정 저장 실패: ' + (e.code || e.message));
+    document.getElementById('adminRequireApproval').checked = !on;
+  }
+}
+
+
 // ─── Tab ───
 function switchTab(tab) {
   // 매출 탭은 관리자만 접근 가능
@@ -1645,7 +1910,8 @@ function switchTab(tab) {
     alert('매출 관리는 관리자만 열람할 수 있습니다.');
     return;
   }
-  ['calendar','stats','workers','sales'].forEach(t => {
+  if (tab === 'admin' && !isAdmin()) return;
+  ['calendar','stats','workers','sales','admin'].forEach(t => {
     document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
     const btn = document.getElementById(`tab-${t}`);
     if (btn) {
@@ -1656,6 +1922,7 @@ function switchTab(tab) {
   if (tab === 'stats') renderStats();
   if (tab === 'workers') renderWorkerManage();
   if (tab === 'sales') renderSalesTab();
+  if (tab === 'admin') renderAdminTab();
 }
 
 // ─── Firebase: Workers ───
