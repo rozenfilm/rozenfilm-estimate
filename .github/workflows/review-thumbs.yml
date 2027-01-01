@@ -1,0 +1,30 @@
+name: 후기 미리보기 사진 갱신
+
+on:
+  schedule:
+    - cron: '41 */3 * * *'   # 3시간마다
+  workflow_dispatch:          # Actions 탭에서 수동 실행
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-save --no-package-lock sharp@0.33.5
+      - run: node scripts/review-thumbs.mjs
+      - name: 바뀐 내용이 있으면 저장
+        run: |
+          if [ -n "$(git status --porcelain review-thumbs)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+            git add -A review-thumbs
+            git commit -m "후기 미리보기 사진 갱신"
+            git pull --rebase
+            git push
+          fi
