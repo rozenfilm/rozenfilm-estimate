@@ -220,11 +220,26 @@
 
   const stage = document.getElementById('rf-rev-stage');
 
+  // 미리보기 사진 목록 (GitHub Actions가 자동 생성). 없거나 늦으면 원본 사진을 쓴다.
+  const THUMB_BASE = 'https://rozenfilm.github.io/rozenfilm-estimate/review-thumbs/';
+  let thumbs = {};
+  const thumbsReady = Promise.race([
+    fetch(THUMB_BASE + 'manifest.json').then(r => r.ok ? r.json() : {}).then(j => { thumbs = j || {}; }).catch(() => {}),
+    new Promise(r => setTimeout(r, 1200))
+  ]);
+  function thumbOf(url){
+    try {
+      const key = decodeURIComponent(new URL(url).pathname.split('/o/')[1] || '').replace(/^reviews\//, '');
+      return thumbs[key] ? THUMB_BASE + thumbs[key] : '';
+    } catch (e) { return ''; }
+  }
+
   db.collection('reviews')
     .where('status', '==', 'approved')
     .orderBy('createdAt', 'desc')
     .limit(30)
     .get()
+    .then(snap => thumbsReady.then(() => snap))
     .then(snap => {
       if (snap.empty) {
         stage.innerHTML = '<div class="rf-rev-empty">아직 등록된 후기가 없습니다.</div>';
@@ -255,8 +270,12 @@
     return (photoReady[i] = new Promise(resolve => {
       const finish = () => { slide.classList.remove('loading'); resolve(); };
       img.onload = () => { (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(finish); };
-      img.onerror = () => { img.outerHTML = noPhotoHTML(reviews[i]); finish(); };
-      img.src = img.dataset.src;
+      const thumb = thumbOf(img.dataset.src);
+      img.onerror = () => {
+        if (thumb && img.src === thumb) { img.src = img.dataset.src; return; } // 미리보기 실패 → 원본
+        img.outerHTML = noPhotoHTML(reviews[i]); finish();
+      };
+      img.src = thumb || img.dataset.src;
     }));
   }
   // 사진 하나가 너무 느려도 슬라이드가 영영 멈추지 않도록 최대 대기 시간을 둔다
