@@ -4,6 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>고객 후기 | 로젠필름</title>
+<link rel="preconnect" href="https://firestore.googleapis.com">
+<link rel="preconnect" href="https://firebasestorage.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
@@ -27,15 +29,31 @@
   .rf-rev-stage{
     position:relative;border-radius:18px;overflow:hidden;
     box-shadow:0 10px 28px rgba(26,34,51,.10);
-    background:#12151C;aspect-ratio:4/5;cursor:pointer;
+    background:#E6EBF2;aspect-ratio:4/5;cursor:pointer;
   }
   .rf-rev-slide{
     position:absolute;inset:0;opacity:0;transition:opacity .5s ease;
     display:flex;flex-direction:column;
   }
-  .rf-rev-slide.active{opacity:1;z-index:1;}
+  .rf-rev-slide.active{opacity:1;z-index:2;}
+  .rf-rev-slide.prev{opacity:1;z-index:1;transition:none;} /* 전환 중 뒤에 깔려 빈 배경이 비치지 않게 */
 
-  .rf-rev-slide-photo{flex:1;position:relative;background:#12151C;overflow:hidden;}
+  /* 사진을 받는 동안 보이는 밝은 로딩 화면 */
+  .rf-rev-skeleton, .rf-rev-slide.loading .rf-rev-slide-photo{
+    background:linear-gradient(100deg,#E6EBF2 30%,#F5F7FA 50%,#E6EBF2 70%);
+    background-size:200% 100%;animation:rf-rev-shimmer 1.3s linear infinite;
+  }
+  .rf-rev-skeleton{
+    position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    color:#8A93A8;font-size:13.5px;font-weight:600;
+  }
+  @keyframes rf-rev-shimmer{from{background-position:200% 0;}to{background-position:0 0;}}
+  .rf-rev-slide-photo img, .rf-rev-slide-info, .rf-rev-slide-photo::after{transition:opacity .35s ease;}
+  .rf-rev-slide.loading .rf-rev-slide-photo img,
+  .rf-rev-slide.loading .rf-rev-slide-info,
+  .rf-rev-slide.loading .rf-rev-slide-photo::after{opacity:0;}
+
+  .rf-rev-slide-photo{flex:1;position:relative;background:#E6EBF2;overflow:hidden;}
   .rf-rev-slide-photo img{width:100%;height:100%;object-fit:cover;display:block;}
   .rf-rev-slide-photo .rf-rev-noPhoto{
     width:100%;height:100%;display:flex;align-items:center;justify-content:center;
@@ -138,7 +156,7 @@
 
   <div class="rf-rev-stage-wrap">
     <div class="rf-rev-stage" id="rf-rev-stage">
-      <div class="rf-rev-empty">후기를 불러오는 중입니다...</div>
+      <div class="rf-rev-skeleton">후기를 불러오는 중입니다...</div>
     </div>
   </div>
 
@@ -174,9 +192,11 @@
   const db = firebase.firestore();
 
   const SLIDE_MS = 2000; // 슬라이드 간격
+  const MAX_WAIT_MS = 8000; // 다음 사진을 기다리는 최대 시간
   let reviews = [];
   let current = 0;
   let timer = null;
+  let playToken = 0;
 
   function esc(str){
     const d = document.createElement('div');
@@ -219,6 +239,31 @@
       console.error(err);
     });
 
+  function noPhotoHTML(r){
+    return `<div class="rf-rev-noPhoto">${esc(r.location || '로젠필름')}<br>시공 후기</div>`;
+  }
+
+  // 사진을 실제로 다 받은 뒤 완료되는 약속. 30장을 한꺼번에 받지 않고 필요한 순서대로 받는다.
+  const photoReady = {};
+  function loadPhoto(idx){
+    const n = reviews.length;
+    const i = ((idx % n) + n) % n;
+    if (photoReady[i]) return photoReady[i];
+    const slide = stage.querySelector(`.rf-rev-slide[data-slide="${i}"]`);
+    const img = slide && slide.querySelector('img[data-src]');
+    if (!img) return (photoReady[i] = Promise.resolve());
+    return (photoReady[i] = new Promise(resolve => {
+      const finish = () => { slide.classList.remove('loading'); resolve(); };
+      img.onload = () => { (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(finish); };
+      img.onerror = () => { img.outerHTML = noPhotoHTML(reviews[i]); finish(); };
+      img.src = img.dataset.src;
+    }));
+  }
+  // 사진 하나가 너무 느려도 슬라이드가 영영 멈추지 않도록 최대 대기 시간을 둔다
+  function waitPhoto(idx){
+    return Promise.race([loadPhoto(idx), new Promise(r => setTimeout(r, MAX_WAIT_MS))]);
+  }
+
   function buildStage(){
     const bars = reviews.map((_, i) =>
       `<div class="rf-rev-bar" data-bar="${i}"><div class="rf-rev-bar-fill"></div></div>`
@@ -226,10 +271,10 @@
 
     const slides = reviews.map((r, i) => {
       const photo = (r.photos && r.photos.length)
-        ? `<img src="${r.photos[0]}" loading="lazy" />`
-        : `<div class="rf-rev-noPhoto">${esc(r.location || '로젠필름')}<br>시공 후기</div>`;
+        ? `<img data-src="${esc(r.photos[0])}" alt="" />`
+        : noPhotoHTML(r);
       return `
-        <div class="rf-rev-slide" data-slide="${i}">
+        <div class="rf-rev-slide${r.photos && r.photos.length ? ' loading' : ''}" data-slide="${i}">
           <div class="rf-rev-slide-photo">${photo}</div>
           <div class="rf-rev-slide-info">
             <div class="rf-rev-slide-top">
@@ -249,7 +294,7 @@
       <div class="rf-rev-nav prev" data-nav="prev"></div>
       <div class="rf-rev-nav next" data-nav="next"></div>
     `;
-    goTo(0, true);
+    goTo(0);
 
     stage.addEventListener('click', (e) => {
       const nav = e.target.closest('.rf-rev-nav');
@@ -263,18 +308,22 @@
     });
   }
 
-  function goTo(idx, isInit){
+  function goTo(idx){
     const n = reviews.length;
+    const before = current;
     current = ((idx % n) + n) % n;
     stage.querySelectorAll('.rf-rev-slide').forEach(s => {
-      s.classList.toggle('active', parseInt(s.dataset.slide,10) === current);
+      const i = parseInt(s.dataset.slide,10);
+      s.classList.toggle('active', i === current);
+      s.classList.toggle('prev', i === before && before !== current);
     });
     stage.querySelectorAll('.rf-rev-bar').forEach((b, i) => {
       b.classList.remove('active','run','done');
       if (i < current) b.classList.add('done');
       if (i === current) b.classList.add('active');
     });
-    if (!isInit) restartBarFill();
+    // 현재 사진을 먼저 받고, 끝나면 다음 2장을 미리 받아둔다
+    loadPhoto(current).then(() => loadPhoto(current + 1)).then(() => loadPhoto(current + 2));
   }
 
   function restartBarFill(){
@@ -285,13 +334,26 @@
 
   function startAutoplay(){
     stopAutoplay();
-    restartBarFill();
-    timer = setInterval(() => {
-      goTo(current + 1);
-    }, SLIDE_MS);
+    if (!reviews.length) return;
+    playStep(playToken);
+  }
+  // 현재 사진이 뜬 뒤부터 시간을 재고, 다음 사진이 준비된 뒤에 넘긴다
+  function playStep(token){
+    waitPhoto(current).then(() => {
+      if (token !== playToken) return;
+      restartBarFill();
+      timer = setTimeout(() => {
+        waitPhoto(current + 1).then(() => {
+          if (token !== playToken) return;
+          goTo(current + 1);
+          playStep(token);
+        });
+      }, SLIDE_MS);
+    });
   }
   function stopAutoplay(){
-    if (timer) clearInterval(timer);
+    playToken++;
+    if (timer) clearTimeout(timer);
     timer = null;
   }
 
